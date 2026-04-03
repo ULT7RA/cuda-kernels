@@ -92,15 +92,11 @@ class SpikeController:
         self._last_compute_step = -1
 
     def _ensure_spike_loaded(self):
-        """Lazy-load spike modules on first actual use."""
         if self._spike_loaded:
             return
         self._spike_loaded = True
         if self.enabled:
-            ok = _lazy_load_spike()
-            if not ok:
-                print("[flux_ext] Spike requested but unavailable — falling back to dense")
-                self.enabled = False
+            _lazy_load_spike()
 
     def begin_generation(self, total_steps: int):
         self.total_steps = total_steps
