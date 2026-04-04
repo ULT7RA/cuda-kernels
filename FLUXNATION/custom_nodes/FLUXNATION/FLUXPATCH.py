@@ -173,9 +173,12 @@ class SpikeController:
         first_spike_eval = math.ceil(self.switch_pct * self.total_evals)
         evals_in_zone = self.current_eval - first_spike_eval
 
+        # Guard: if negative (boundary rounding), this IS the first eval — always compute
+        if evals_in_zone <= 0:
+            return "spike"
+
         # Alternating: even evals in zone = compute (spike), odd = cache
-        # First eval in zone always computes (needs to fill cache)
-        if not self.cache_enabled or evals_in_zone == 0:
+        if not self.cache_enabled:
             return "spike"
 
         if evals_in_zone % 2 == 0:
