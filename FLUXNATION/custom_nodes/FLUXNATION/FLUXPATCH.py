@@ -58,12 +58,16 @@ SPIKE_CONFIG = {
 class SpikeController:
     """Tracks diffusion progress and manages spike attention + step caching.
 
-    Three attention modes per step:
-      1. DENSE  — full flash attention (early steps + last 2 steps)
-      2. SPIKE  — block-sparse Triton attention (odd spike steps)
-      3. CACHED — replay previous step's output (even spike steps, zero compute)
+    Universal: works with ANY sampler (Euler=1 eval/step, Heun=2, DPM++=varies).
+    Progress is based on actual forward calls, not sampler step count.
+    Self-calibrates from the previous generation's actual call count.
 
-    Each SSB block (38 per step) is cached independently by block index.
+    Three attention modes per model eval:
+      1. DENSE  — full flash attention (early evals + last 2 evals)
+      2. SPIKE  — block-sparse Triton attention (compute evals in spike zone)
+      3. CACHED — replay previous eval's output (alternating with spike)
+
+    Each SSB block (38 per eval) is cached independently by block index.
     """
 
     BLOCKS_PER_STEP = 38  # SingleStreamBlock count in FLUX.1
@@ -80,6 +84,8 @@ class SpikeController:
         # Per-generation state
         self.total_steps = 0
         self.call_count = 0
+        self._total_calls = 0          # expected total forward calls this gen
+        self._prev_gen_calls = 0       # actual calls from previous gen
         self._logged_activation = False
         self._logged_cache = False
         self._spike_loaded = False
@@ -96,7 +102,18 @@ class SpikeController:
             _lazy_load_spike()
 
     def begin_generation(self, total_steps: int):
+        # Capture actual call count from previous gen for self-calibration
+        if self.call_count > 0:
+            self._prev_gen_calls = self.call_count
+
         self.total_steps = total_steps
+
+        # Use previous gen's actual count if available, otherwise estimate
+        if self._prev_gen_calls > 0:
+            self._total_calls = self._prev_gen_calls
+        else:
+            self._total_calls = total_steps * self.BLOCKS_PER_STEP
+
         self.call_count = 0
         self._logged_activation = False
         self._logged_cache = False
@@ -104,30 +121,38 @@ class SpikeController:
         self._last_compute_step = -1
 
     @property
-    def current_step(self):
+    def total_evals(self):
+        """Total expected model evaluations this generation."""
+        return self._total_calls // max(1, self.BLOCKS_PER_STEP)
+
+    @property
+    def current_eval(self):
+        """Which model evaluation we're on (0-indexed)."""
         if self.BLOCKS_PER_STEP <= 0:
             return 0
         return self.call_count // self.BLOCKS_PER_STEP
 
     @property
     def block_in_step(self):
-        """Which SSB block within the current step (0..37)."""
+        """Which SSB block within the current eval (0..37)."""
         return self.call_count % self.BLOCKS_PER_STEP
 
     @property
     def progress(self):
-        if self.total_steps <= 0:
+        """Generation progress 0.0→1.0 based on actual forward calls."""
+        if self._total_calls <= 0:
             return 0.0
-        return self.current_step / self.total_steps
+        return self.call_count / self._total_calls
 
     def _in_spike_zone(self):
-        """Check if we're in the spike-eligible zone (not early, not last 2)."""
+        """Check if we're in the spike-eligible zone."""
         if not self.enabled:
             return False
         if self.progress < self.switch_pct:
             return False
-        remaining = self.total_steps - self.current_step
-        if remaining <= 2:
+        # Last 2 model evaluations always dense for final quality
+        remaining_evals = self.total_evals - self.current_eval
+        if remaining_evals <= 2:
             return False
         return True
 
@@ -144,21 +169,18 @@ class SpikeController:
         if not self.enabled:
             return "dense"
 
-        step = self.current_step
-        # Steps since entering spike zone — ceil to match _in_spike_zone's progress check
-        first_spike_step = math.ceil(self.switch_pct * self.total_steps)
-        steps_in_zone = step - first_spike_step
+        # Eval index since entering spike zone
+        first_spike_eval = math.ceil(self.switch_pct * self.total_evals)
+        evals_in_zone = self.current_eval - first_spike_eval
 
-        # Alternating: even steps in zone = compute (spike), odd = cache
-        # First step in zone always computes (needs to fill cache)
-        if not self.cache_enabled or steps_in_zone == 0:
+        # Alternating: even evals in zone = compute (spike), odd = cache
+        # First eval in zone always computes (needs to fill cache)
+        if not self.cache_enabled or evals_in_zone == 0:
             return "spike"
 
-        if steps_in_zone % 2 == 0:
-            # Compute step — run spike, fill cache
+        if evals_in_zone % 2 == 0:
             return "spike"
         else:
-            # Cache step — replay previous spike output
             return "cached"
 
     def attend(self, q, k, v):
@@ -180,10 +202,12 @@ class SpikeController:
             telem = new_state.get("telemetry", {})
             flops = telem.get("flops_saved_pct", 0)
             kept = telem.get("kept_events_pct", 0)
-            print(f"[flux_ext] SPIKE active @ step {self.current_step}/{self.total_steps} "
+            evals_per_step = self.total_evals / max(1, self.total_steps)
+            print(f"[flux_ext] SPIKE active @ eval {self.current_eval}/{self.total_evals} "
                   f"({self.progress*100:.0f}%) — {flops:.1f}% FLOPs saved, "
                   f"{kept:.1f}% events kept"
-                  f"{' + step caching' if self.cache_enabled else ''}")
+                  f"{' + step caching' if self.cache_enabled else ''}"
+                  f" ({evals_per_step:.0f} eval/step)")
             self._logged_activation = True
 
         return output
@@ -191,19 +215,26 @@ class SpikeController:
     def cache_attn(self, block_idx, attn_tensor):
         """Store attention output for replay on next step."""
         self._attn_cache[block_idx] = attn_tensor.detach()
-        self._last_compute_step = self.current_step
+        self._last_compute_step = self.current_eval
 
     def get_cached_attn(self, block_idx):
         """Retrieve cached attention output."""
         cached = self._attn_cache.get(block_idx)
         if cached is not None and not self._logged_cache:
-            print(f"[flux_ext] CACHE replay active @ step {self.current_step}/{self.total_steps}")
+            print(f"[flux_ext] CACHE replay active @ eval {self.current_eval}/{self.total_evals}")
             self._logged_cache = True
         return cached
 
     def tick(self):
         """Call once per SSB forward() invocation."""
         self.call_count += 1
+        # Mid-flight self-correction: if we overshot, this is a multi-eval sampler
+        if self.call_count > self._total_calls and self._total_calls > 0:
+            old = self._total_calls
+            self._total_calls = self.call_count + (self._total_calls - (self.call_count % self._total_calls))
+            # Rough: double the original estimate
+            self._total_calls = max(self._total_calls, old * 2)
+            print(f"[flux_ext] Multi-eval sampler detected — adjusted total: {old}→{self._total_calls} calls")
 
 
 # Global controller instance
@@ -423,10 +454,11 @@ def _hook_sampling_start():
                 steps = kwargs["steps"]
 
             _spike_controller.begin_generation(steps)
-            # Weight cache persists across generations — weights are already FP8-quantized.
-            # Only clear PE cache since positional encodings depend on sequence length.
             _pe_cache.clear()
-            print(f"[flux_ext] Generation start: {steps} steps, spike={'ON' if _spike_controller.enabled else 'OFF'}")
+            calibrated = "calibrated" if _spike_controller._prev_gen_calls > 0 else "estimated"
+            print(f"[flux_ext] Generation start: {steps} steps, "
+                  f"{_spike_controller.total_evals} evals ({calibrated}), "
+                  f"spike={'ON' if _spike_controller.enabled else 'OFF'}")
 
             return real_original(*args, **kwargs)
 
