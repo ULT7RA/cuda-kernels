@@ -336,6 +336,10 @@ def patched_forward(self, x, vec, pe, attn_mask=None, modulation_dims=None, tran
 
     if attn_mode == "cached":
         attn = _spike_controller.get_cached_attn(block_idx)
+        if attn is None:
+            # Cache miss — fall back to dense for this block
+            attn = flux_attention(q, k, v, pe=None, mask=attn_mask,
+                                  transformer_options=transformer_options)
     elif attn_mode == "spike":
         # Spike: block-sparse Triton attention
         attn_out = _spike_controller.attend(q, k, v)
