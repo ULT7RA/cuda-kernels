@@ -101,17 +101,28 @@ class SpikeController:
         if self.enabled:
             _lazy_load_spike()
 
-    # Eval multipliers for known ComfyUI samplers
+    # Eval multipliers for ALL ComfyUI samplers (from k_diffusion model() call count)
     SAMPLER_EVALS = {
-        "euler": 1, "euler_ancestral": 1, "euler_cfg_pp": 1,
-        "heun": 2, "heunpp2": 3,
+        "euler": 1, "euler_cfg_pp": 1,
+        "euler_ancestral": 1, "euler_ancestral_cfg_pp": 1,
+        "heun": 2, "heunpp2": 4,
+        "exp_heun_2_x0": 2, "exp_heun_2_x0_sde": 2,
         "dpm_2": 2, "dpm_2_ancestral": 2,
-        "lms": 1, "ddim": 1, "ddpm": 1,
-        "dpmpp_2m": 1, "dpmpp_2m_sde": 1, "dpmpp_2m_sde_gpu": 1,
-        "dpmpp_sde": 1, "dpmpp_sde_gpu": 1,
+        "lms": 2, "dpm_fast": 1, "dpm_adaptive": 1,
+        "dpmpp_2s_ancestral": 2, "dpmpp_2s_ancestral_cfg_pp": 2,
+        "dpmpp_sde": 2, "dpmpp_sde_gpu": 2,
+        "dpmpp_2m": 1, "dpmpp_2m_cfg_pp": 1,
+        "dpmpp_2m_sde": 1, "dpmpp_2m_sde_gpu": 1,
+        "dpmpp_2m_sde_heun": 1, "dpmpp_2m_sde_heun_gpu": 1,
         "dpmpp_3m_sde": 1, "dpmpp_3m_sde_gpu": 1,
+        "ddpm": 1, "ddim": 1, "lcm": 1,
+        "ipndm": 1, "ipndm_v": 1, "deis": 1,
+        "res_multistep": 1, "res_multistep_cfg_pp": 1,
+        "res_multistep_ancestral": 1, "res_multistep_ancestral_cfg_pp": 1,
+        "gradient_estimation": 1, "gradient_estimation_cfg_pp": 1,
+        "er_sde": 1, "seeds_2": 2, "seeds_3": 3,
+        "sa_solver": 2, "sa_solver_pece": 2,
         "uni_pc": 1, "uni_pc_bh2": 1,
-        "ipndm": 1, "ipndm_v": 1,
     }
 
     def begin_generation(self, total_steps: int, sampler_name: str = ""):
