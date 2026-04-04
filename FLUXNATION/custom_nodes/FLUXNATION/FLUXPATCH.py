@@ -29,17 +29,13 @@ def _lazy_load_spike():
     global _SPIKE_AVAILABLE, _spike_attend, _spike_has_triton
     if _SPIKE_AVAILABLE is not None:
         return _SPIKE_AVAILABLE
-    try:
-        from . import FLUXATTENHUT as _FLUXATTENHUT_mod
-        from . import FLUXSPIKEY as _FLUXSPIKEY_mod
-        _spike_attend = _FLUXATTENHUT_mod.attend
-        _spike_has_triton = _FLUXSPIKEY_mod.has_triton
-        _SPIKE_AVAILABLE = True
-        triton_ok = _spike_has_triton() if _spike_has_triton else False
-        print(f"[flux_ext] Spike attention loaded (triton={'YES' if triton_ok else 'NO'})")
-    except Exception as e:
-        _SPIKE_AVAILABLE = False
-        print(f"[flux_ext] Spike attention unavailable: {e}")
+    from . import FLUXATTENHUT as _FLUXATTENHUT_mod
+    from . import FLUXSPIKEY as _FLUXSPIKEY_mod
+    _spike_attend = _FLUXATTENHUT_mod.attend
+    _spike_has_triton = _FLUXSPIKEY_mod.has_triton
+    _SPIKE_AVAILABLE = True
+    triton_ok = _spike_has_triton() if _spike_has_triton else False
+    print(f"[FLUXNATION] Spike loaded (triton={'YES' if triton_ok else 'NO'})")
     return _SPIKE_AVAILABLE
 
 _FP8_DTYPE = getattr(torch, "float8_e4m3fn", None)

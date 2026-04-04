@@ -26,7 +26,7 @@ class FLUXNATION:
         return (model,)
 
 
-class FLUXATTENHUT:
+class FLUXATTENHUT_Node:
     """Configure spike attention parameters."""
     CATEGORY = "FLUXNATION"
     RETURN_TYPES = ("MODEL",)
@@ -56,7 +56,7 @@ class FLUXATTENHUT:
         return (model,)
 
 
-class FLUXSPIKEY:
+class FLUXSPIKEY_Node:
     """Enable or disable spike attention + step caching."""
     CATEGORY = "FLUXNATION"
     RETURN_TYPES = ("MODEL",)
@@ -119,8 +119,8 @@ class ULT7RAFLUX:
 
 NODE_CLASS_MAPPINGS = {
     "FLUXNATION":   FLUXNATION,
-    "FLUXATTENHUT": FLUXATTENHUT,
-    "FLUXSPIKEY":   FLUXSPIKEY,
+    "FLUXATTENHUT": FLUXATTENHUT_Node,
+    "FLUXSPIKEY":   FLUXSPIKEY_Node,
     "ULT7RAFLUX":   ULT7RAFLUX,
 }
 
@@ -283,7 +283,6 @@ def _try_load_extension():
 
     if not _EXT_LOADED:
         print("[FLUXNATION] Extension not found. Run build_ext.bat to compile.")
-        print("[FLUXNATION] Falling back to DISABLED state.")
         return False
 
     _register_fake_kernels()
