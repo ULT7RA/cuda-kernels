@@ -228,13 +228,6 @@ class SpikeController:
     def tick(self):
         """Call once per SSB forward() invocation."""
         self.call_count += 1
-        # Mid-flight self-correction: if we overshot, this is a multi-eval sampler
-        if self.call_count > self._total_calls and self._total_calls > 0:
-            old = self._total_calls
-            self._total_calls = self.call_count + (self._total_calls - (self.call_count % self._total_calls))
-            # Rough: double the original estimate
-            self._total_calls = max(self._total_calls, old * 2)
-            print(f"[flux_ext] Multi-eval sampler detected — adjusted total: {old}→{self._total_calls} calls")
 
 
 # Global controller instance
