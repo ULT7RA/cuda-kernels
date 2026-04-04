@@ -101,18 +101,40 @@ class SpikeController:
         if self.enabled:
             _lazy_load_spike()
 
-    def begin_generation(self, total_steps: int):
+    # Eval multipliers for known ComfyUI samplers
+    SAMPLER_EVALS = {
+        "euler": 1, "euler_ancestral": 1, "euler_cfg_pp": 1,
+        "heun": 2, "heunpp2": 3,
+        "dpm_2": 2, "dpm_2_ancestral": 2,
+        "lms": 1, "ddim": 1, "ddpm": 1,
+        "dpmpp_2m": 1, "dpmpp_2m_sde": 1, "dpmpp_2m_sde_gpu": 1,
+        "dpmpp_sde": 1, "dpmpp_sde_gpu": 1,
+        "dpmpp_3m_sde": 1, "dpmpp_3m_sde_gpu": 1,
+        "uni_pc": 1, "uni_pc_bh2": 1,
+        "ipndm": 1, "ipndm_v": 1,
+    }
+
+    def begin_generation(self, total_steps: int, sampler_name: str = ""):
         # Capture actual call count from previous gen for self-calibration
         if self.call_count > 0:
             self._prev_gen_calls = self.call_count
 
         self.total_steps = total_steps
 
-        # Use previous gen's actual count if available, otherwise estimate
-        if self._prev_gen_calls > 0:
+        # Detect eval multiplier from sampler name
+        evals_per_step = self.SAMPLER_EVALS.get(sampler_name, 0)
+
+        if evals_per_step > 0:
+            # Known sampler — use exact multiplier
+            self._total_calls = total_steps * self.BLOCKS_PER_STEP * evals_per_step
+        elif self._prev_gen_calls > 0:
+            # Unknown sampler — use previous gen's actual count
             self._total_calls = self._prev_gen_calls
         else:
+            # First gen, unknown sampler — assume 1 eval/step
             self._total_calls = total_steps * self.BLOCKS_PER_STEP
+
+        self._sampler_name = sampler_name
 
         self.call_count = 0
         self._logged_activation = False
@@ -444,16 +466,23 @@ def _hook_sampling_start():
 
         def hooked_sample(*args, **kwargs):
             steps = 20
+            sampler_name = ""
             if len(args) > 2 and isinstance(args[2], int):
                 steps = args[2]
             elif "steps" in kwargs:
                 steps = kwargs["steps"]
+            # comfy.sample.sample(model, noise, steps, cfg, sampler_name, ...)
+            if len(args) > 4:
+                sampler_name = str(args[4])
+            elif "sampler_name" in kwargs:
+                sampler_name = str(kwargs["sampler_name"])
 
-            _spike_controller.begin_generation(steps)
+            _spike_controller.begin_generation(steps, sampler_name)
             _pe_cache.clear()
-            calibrated = "calibrated" if _spike_controller._prev_gen_calls > 0 else "estimated"
-            print(f"[flux_ext] Generation start: {steps} steps, "
-                  f"{_spike_controller.total_evals} evals ({calibrated}), "
+            evals = _spike_controller.total_evals
+            source = f"sampler={sampler_name}" if sampler_name else "estimated"
+            print(f"[flux_ext] Generation start: {steps} steps × {evals//max(1,steps)} evals/step = "
+                  f"{evals} evals ({source}), "
                   f"spike={'ON' if _spike_controller.enabled else 'OFF'}")
 
             return real_original(*args, **kwargs)
