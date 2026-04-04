@@ -14,6 +14,7 @@ Spike Attention Integration:
   - Enable via SPIKE_CONFIG dict or environment variable FLUX_SPIKE=1
 """
 
+import math
 import os
 import torch
 from comfy.ldm.flux.math import attention as flux_attention
@@ -144,8 +145,8 @@ class SpikeController:
             return "dense"
 
         step = self.current_step
-        # Steps since entering spike zone
-        first_spike_step = int(self.switch_pct * self.total_steps)
+        # Steps since entering spike zone — ceil to match _in_spike_zone's progress check
+        first_spike_step = math.ceil(self.switch_pct * self.total_steps)
         steps_in_zone = step - first_spike_step
 
         # Alternating: even steps in zone = compute (spike), odd = cache
@@ -336,10 +337,6 @@ def patched_forward(self, x, vec, pe, attn_mask=None, modulation_dims=None, tran
 
     if attn_mode == "cached":
         attn = _spike_controller.get_cached_attn(block_idx)
-        if attn is None:
-            # Cache miss — fall back to dense for this block
-            attn = flux_attention(q, k, v, pe=None, mask=attn_mask,
-                                  transformer_options=transformer_options)
     elif attn_mode == "spike":
         # Spike: block-sparse Triton attention
         attn_out = _spike_controller.attend(q, k, v)
