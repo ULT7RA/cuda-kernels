@@ -175,6 +175,13 @@ def attend_spike_triton(
     block_counts = valid.sum(dim=-1).to(torch.int32)
     block_indices = torch.where(valid, top_idx, top_idx.new_full(top_idx.shape, -1))
 
+    # Guard: if any head has 0 valid blocks, force at least 1 (the top scoring block)
+    zero_mask = block_counts == 0
+    if zero_mask.any():
+        fallback_idx = block_scores.argmax(dim=-1)
+        block_counts = torch.where(zero_mask, torch.ones_like(block_counts), block_counts)
+        block_indices[..., 0] = torch.where(zero_mask, fallback_idx, block_indices[..., 0])
+
     output = _launch_block_sparse_attention(q, k, v, block_indices, block_counts)
 
     avg_blocks = block_counts.float().mean().item()
